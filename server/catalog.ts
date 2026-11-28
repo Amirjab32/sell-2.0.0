@@ -384,7 +384,7 @@ export async function queryPublicProductByIdOrSlug(
 
   const relatedResult = await db
     .prepare(
-      `SELECT ${PUBLIC_PRODUCT_COLUMNS} FROM products WHERE is_visible = 1 AND category = ? AND id != ? ORDER BY CASE stock_status WHEN 'in_stock' THEN 0 WHEN 'call' THEN 1 ELSE 2 END ASC, is_featured DESC LIMIT 4`
+      `SELECT ${PUBLIC_PRODUCT_COLUMNS} FROM products WHERE is_visible = 1 AND category = ? AND id != ? ORDER BY CASE stock_status WHEN 'in_stock' THEN 0 WHEN 'call' THEN 1 ELSE 2 END ASC, is_featured DESC LIMIT 6`
     )
     .bind(item.category, item.id)
     .all<RawPublicProductRow>();

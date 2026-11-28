@@ -22,6 +22,7 @@ interface ProductDetailPageProps {
   slug: string;
   onNavigateHome: () => void;
   onNavigateCategory: (category: string) => void;
+  onNavigateBrand?: (brand: string) => void;
   onNavigateProduct: (slug: string) => void;
   onOpenOrderInquiry: (product: PublicProduct) => void;
   onSiteSettingsLoaded?: (settings: SiteSettings) => void;
@@ -31,6 +32,7 @@ export function ProductDetailPage({
   slug,
   onNavigateHome,
   onNavigateCategory,
+  onNavigateBrand,
   onNavigateProduct,
   onOpenOrderInquiry,
   onSiteSettingsLoaded,
@@ -76,31 +78,26 @@ export function ProductDetailPage({
   }, [slug]);
 
   useEffect(() => {
+    if (notFound) {
+      document.title = 'محصول یافت نشد | اگزو تک';
+      return;
+    }
     if (!data?.item) return;
-    const prevTitle = document.title;
     const metaDescEl = document.querySelector('meta[name="description"]');
     const prevDesc = metaDescEl?.getAttribute('content') ?? '';
 
-    const nextTitle = data.item.seo_title?.trim()
-      ? `${data.item.seo_title.trim()} | اگزو تک`
-      : `${data.item.name} | اگزو تک`;
+    const nextTitle =
+      data.item.seo_title?.trim() || `قیمت و خرید ${data.item.name} | اگزو تک`;
     document.title = nextTitle;
 
     const nextDesc =
       data.item.seo_description?.trim() ||
-      data.item.description?.trim().slice(0, 160) ||
+      data.item.description?.replace(/\s+/g, ' ').trim().slice(0, 155) ||
       prevDesc;
     if (metaDescEl && nextDesc) {
       metaDescEl.setAttribute('content', nextDesc);
     }
-
-    return () => {
-      document.title = prevTitle;
-      if (metaDescEl && prevDesc) {
-        metaDescEl.setAttribute('content', prevDesc);
-      }
-    };
-  }, [data]);
+  }, [data, notFound]);
 
   const handleCopyLink = async () => {
     try {
@@ -186,28 +183,67 @@ export function ProductDetailPage({
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 sm:py-8 space-y-10">
-      {/* Clear Breadcrumb */}
+      {/* Crawlable Breadcrumb: Home > Category > Brand (if present) > Product */}
       <nav
         aria-label="مسیر صفحه"
         className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[var(--exo-text-muted)]"
       >
-        <button
-          type="button"
-          onClick={onNavigateHome}
-          className="hover:text-[var(--exo-accent-text)] transition-colors cursor-pointer"
+        <a
+          href="/"
+          onClick={(e) => {
+            if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              onNavigateHome();
+            }
+          }}
+          className="hover:text-[var(--exo-accent-text)] transition-colors"
         >
-          صفحه اصلی
-        </button>
+          خانه
+        </a>
+        {product.category && (
+          <>
+            <span aria-hidden="true">/</span>
+            <a
+              href={`/?category=${encodeURIComponent(product.category)}`}
+              onClick={(e) => {
+                if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigateCategory(product.category);
+                }
+              }}
+              className="hover:text-[var(--exo-accent-text)] transition-colors"
+            >
+              {product.category}
+            </a>
+          </>
+        )}
+        {product.brand && (
+          <>
+            <span aria-hidden="true">/</span>
+            <a
+              href={`/?brand=${encodeURIComponent(product.brand)}`}
+              onClick={(e) => {
+                if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  if (onNavigateBrand) {
+                    onNavigateBrand(product.brand);
+                  } else {
+                    onNavigateCategory(product.category);
+                  }
+                }
+              }}
+              className="hover:text-[var(--exo-accent-text)] transition-colors"
+            >
+              {product.brand}
+            </a>
+          </>
+        )}
         <span aria-hidden="true">/</span>
-        <button
-          type="button"
-          onClick={() => onNavigateCategory(product.category)}
-          className="hover:text-[var(--exo-accent-text)] transition-colors cursor-pointer"
+        <span
+          aria-current="page"
+          dir="auto"
+          className="text-[var(--exo-text-primary)] font-medium truncate max-w-xs sm:max-w-lg"
         >
-          {product.category}
-        </button>
-        <span aria-hidden="true">/</span>
-        <span dir="auto" className="text-[var(--exo-text-primary)] font-medium truncate max-w-xs sm:max-w-lg">
           {product.name}
         </span>
       </nav>
@@ -438,7 +474,11 @@ export function ProductDetailPage({
           <h2 className="text-base sm:text-lg font-bold text-[var(--exo-text-primary)]">
             محصولات مرتبط در {product.category}
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              related.length > 4 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+            } gap-4`}
+          >
             {related.map((rel) => (
               <ProductCard
                 key={rel.id}

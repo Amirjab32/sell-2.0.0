@@ -178,7 +178,7 @@ export function Header({
                   <div className="w-11 h-11 rounded-lg border border-[var(--exo-border)] bg-[var(--exo-image-bg)] p-1 shrink-0 flex items-center justify-center overflow-hidden">
                     <ProductImage
                       src={item.image_url}
-                      alt={item.name}
+                      alt={item.image_alt || item.name}
                       className="w-full h-full object-contain"
                     />
                   </div>

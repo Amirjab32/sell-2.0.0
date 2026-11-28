@@ -30,4 +30,6 @@ export interface ServerEnvConfig {
   SOURCE_CATALOG_TOKEN?: string;
   APP_ENV?: string;
   MEDIA_BASE_URL?: string;
+  PUBLIC_SITE_URL?: string;
+  ALLOW_SEARCH_INDEXING?: string;
 }

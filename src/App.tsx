@@ -139,9 +139,64 @@ export default function App() {
   const [inquiryProduct, setInquiryProduct] = useState<PublicProduct | null>(null);
 
   const catalogSectionRef = useRef<HTMLElement | null>(null);
+  const initialRobotsRef = useRef<string | null>(null);
 
   const isAdminPage = isHiddenAdminPath(pathname);
   const productSlug = isAdminPage ? null : extractProductSlugFromPath(pathname);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const existingRobots = document.querySelector('meta[name="robots"]');
+    if (initialRobotsRef.current === null) {
+      initialRobotsRef.current = existingRobots?.getAttribute('content') ?? '';
+    }
+
+    if (isAdminPage) {
+      document.title = 'پنل مدیریت | اگزو تک';
+      let robotsEl = existingRobots;
+      if (!robotsEl) {
+        robotsEl = document.createElement('meta');
+        robotsEl.setAttribute('name', 'robots');
+        document.head.appendChild(robotsEl);
+      }
+      robotsEl.setAttribute('content', 'noindex, nofollow');
+      return;
+    }
+
+    if (existingRobots) {
+      if (initialRobotsRef.current) {
+        existingRobots.setAttribute('content', initialRobotsRef.current);
+      } else {
+        existingRobots.remove();
+      }
+    }
+
+    if (productSlug) return;
+
+    let nextTitle = 'اگزو تک | فروشگاه تخصصی سخت‌افزار، لپ‌تاپ و تجهیزات گیمینگ';
+    let nextDesc =
+      'فروشگاه تخصصی سخت‌افزار کامپیوتر، کارت گرافیک، لپ‌تاپ گیمینگ، مانیتور و تجهیزات حرفه‌ای گیمینگ با قیمت‌های به‌روز و گارانتی معتبر.';
+
+    if (selectedCategory && !selectedBrand && !debouncedQuery) {
+      nextTitle = `قیمت و خرید ${selectedCategory} | اگزو تک`;
+      nextDesc = `مشاهده لیست قیمت روز، مشخصات فنی و خرید انواع ${selectedCategory} با گارانتی معتبر در فروشگاه تخصصی اگزو تک.`;
+    } else if (selectedBrand && !selectedCategory && !debouncedQuery) {
+      nextTitle = `محصولات برند ${selectedBrand} | فروشگاه اگزو تک`;
+      nextDesc = `لیست قیمت روز و مشخصات فنی محصولات سخت‌افزاری و گیمینگ برند ${selectedBrand} در فروشگاه اگزو تک.`;
+    } else if (selectedCategory && selectedBrand) {
+      nextTitle = `${selectedCategory} برند ${selectedBrand} | اگزو تک`;
+      nextDesc = `مشاهده لیست قیمت و خرید ${selectedCategory} برند ${selectedBrand} در فروشگاه تخصصی اگزو تک.`;
+    } else if (debouncedQuery) {
+      nextTitle = `جستجوی «${debouncedQuery}» | اگزو تک`;
+      nextDesc = `نتایج جستجو برای ${debouncedQuery} در فروشگاه تخصصی سخت‌افزار و تجهیزات گیمینگ اگزو تک.`;
+    }
+
+    document.title = nextTitle;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute('content', nextDesc);
+    }
+  }, [isAdminPage, productSlug, selectedCategory, selectedBrand, debouncedQuery]);
 
   const applyUrlFilters = useCallback((search: string) => {
     const parsed = parseFiltersFromUrlSearch(search);
@@ -418,7 +473,8 @@ export default function App() {
           <ProductDetailPage
             slug={productSlug}
             onNavigateHome={handleNavigateHome}
-            onNavigateCategory={(cat) => handleHeaderFilterSelect({ category: cat })}
+            onNavigateCategory={(cat) => navigateTo(`/?category=${encodeURIComponent(cat)}`)}
+            onNavigateBrand={(brand) => navigateTo(`/?brand=${encodeURIComponent(brand)}`)}
             onNavigateProduct={(slug) => navigateTo(`/product/${encodeURIComponent(slug)}`)}
             onOpenOrderInquiry={(product) => setInquiryProduct(product)}
             onSiteSettingsLoaded={setSiteSettings}
@@ -491,6 +547,19 @@ export default function App() {
 
             {/* Catalog Section: Right Accordion Sidebar + Left 3-Column Grid */}
             <section ref={catalogSectionRef} className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
+                <h1 className="text-lg sm:text-xl font-extrabold text-[var(--exo-text-primary)] tracking-tight">
+                  {selectedCategory && selectedBrand
+                    ? `${selectedCategory} برند ${selectedBrand}`
+                    : selectedCategory
+                      ? `خرید و قیمت ${selectedCategory}`
+                      : selectedBrand
+                        ? `محصولات برند ${selectedBrand}`
+                        : debouncedQuery
+                          ? `نتایج جستجو برای «${debouncedQuery}»`
+                          : 'فروشگاه تخصصی سخت‌افزار، لپ‌تاپ و تجهیزات گیمینگ اگزو تک'}
+                </h1>
+              </div>
               {isDatabaseEmpty ? (
                 loading ? (
                   <CatalogSkeleton />

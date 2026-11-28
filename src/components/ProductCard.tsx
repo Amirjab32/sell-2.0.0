@@ -48,7 +48,7 @@ export function ProductCard({
     <a
       href={`/product/${encodeURIComponent(product.slug)}`}
       onClick={(e) => {
-        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
           e.preventDefault();
           onNavigateProduct(product.slug);
         }

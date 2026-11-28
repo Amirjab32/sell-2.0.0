@@ -5,6 +5,8 @@ import { handleApiRequest } from './api';
 import { constantTimeEqual, verifySyncAuth } from './auth';
 import { LocalD1Database } from './d1-local';
 import { extractDkpId, fetchAndEnrichFromDigikala, fetchDigikalaProductFromEdge } from './digikala';
+import { handleSeoRequest } from './seo';
+import workerHandler from '../worker/index';
 
 const MIGRATION_PATH = path.resolve(process.cwd(), 'migrations/0001_init.sql');
 
@@ -1288,6 +1290,295 @@ test('POST /api/admin/sync-from-source and GET /api/admin/sync-logs enforce auth
   assert.equal(logsJson.logs.length, 5);
   assert.equal(logsJson.lastSync?.status, 'error');
   assert.equal(logsJson.lastSync?.message.includes('secret-site1.internal'), false);
+});
+
+const TEST_HTML_TEMPLATE = `<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Default Title</title>
+    <meta name="description" content="Default Description" />
+    <meta property="og:title" content="Default OG" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>`;
+
+test('SEO engine enforces smart indexing guard on preview domains and enables full SEO on custom domains', async () => {
+  const db = createTestDb();
+  const getTemplateHtml = async () => TEST_HTML_TEMPLATE;
+
+  // 1. workers.dev preview domain -> noindex + Disallow: /
+  const previewRobots = await handleSeoRequest({
+    request: new Request('https://exo-tech-storefront.myuser.workers.dev/robots.txt'),
+    db,
+    env: {},
+    getTemplateHtml,
+  });
+  assert.ok(previewRobots);
+  assert.equal(previewRobots.status, 200);
+  assert.equal(previewRobots.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  assert.equal(await previewRobots.text(), 'User-agent: *\nDisallow: /\n');
+
+  const previewHome = await handleSeoRequest({
+    request: new Request('https://exo-tech-storefront.myuser.workers.dev/'),
+    db,
+    env: {},
+    getTemplateHtml,
+  });
+  assert.ok(previewHome);
+  assert.equal(previewHome.status, 200);
+  assert.equal(previewHome.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const previewHtml = await previewHome.text();
+  assert.ok(previewHtml.includes('<meta name="robots" content="noindex, nofollow" />'));
+
+  // 2. Real custom domain via x-forwarded headers (VPS) -> full SEO + robots.txt Allow + Sitemap
+  const vpsRobots = await handleSeoRequest({
+    request: new Request('http://127.0.0.1:3000/robots.txt', {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'exotech.ir',
+      },
+    }),
+    db,
+    env: {},
+    getTemplateHtml,
+  });
+  assert.ok(vpsRobots);
+  assert.equal(vpsRobots.headers.get('X-Robots-Tag'), null);
+  const vpsRobotsTxt = await vpsRobots.text();
+  assert.ok(vpsRobotsTxt.includes('Allow: /'));
+  assert.ok(vpsRobotsTxt.includes('Disallow: /api/'));
+  assert.ok(vpsRobotsTxt.includes('Disallow: /aدmin'));
+  assert.ok(vpsRobotsTxt.includes('Sitemap: https://exotech.ir/sitemap.xml'));
+
+  // 3. ALLOW_SEARCH_INDEXING='true' overrides temporary domain guard
+  const overrideHome = await handleSeoRequest({
+    request: new Request('https://preview.pages.dev/'),
+    db,
+    env: { ALLOW_SEARCH_INDEXING: 'true', PUBLIC_SITE_URL: 'https://shop.exotech.ir' },
+    getTemplateHtml,
+  });
+  assert.ok(overrideHome);
+  assert.equal(overrideHome.headers.get('X-Robots-Tag'), null);
+  const overrideHtml = await overrideHome.text();
+  assert.ok(
+    overrideHtml.includes('<meta name="robots" content="index, follow, max-image-preview:large" />')
+  );
+  assert.ok(overrideHtml.includes('<link rel="canonical" href="https://shop.exotech.ir/" />'));
+});
+
+test('SEO engine injects Product SSR, JSON-LD, XSS-safe escaping, Soft-404 handling, Home canonicals, and Sitemap', async () => {
+  const db = createTestDb();
+  db.applyMigration(path.resolve(process.cwd(), 'migrations/0005_product_seo_and_media.sql'));
+  db.applyMigration(path.resolve(process.cwd(), 'migrations/0006_site_settings.sql'));
+  const now = new Date().toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO products (
+        id, slug, name, brand, category, image_url, gallery_images_json, specs_json,
+        description, seo_title, seo_description, image_alt, price_toman, stock_status,
+        warranty, is_featured, is_visible, updated_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      'prod-seo-1',
+      'asus-rtx-4080',
+      'کارت گرافیک ASUS </script><script>alert(1)</script> RTX 4080',
+      'ASUS',
+      'قطعات اصلی کامپیوتر',
+      '/api/products/image/img-1',
+      JSON.stringify(['/api/products/image/img-1', '/images/gpu-card.svg']),
+      JSON.stringify([{ label: 'حافظه', value: '16GB GDDR6X' }]),
+      'توضیحات فنی کارت گرافیک رده‌بالا',
+      '',
+      '',
+      'تصویر کارت گرافیک RTX 4080',
+      65000000,
+      'in_stock',
+      '۳۶ ماه گارانتی الماس',
+      1,
+      1,
+      now,
+      now
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO products (
+        id, slug, name, brand, category, price_toman, stock_status, is_visible, updated_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind('prod-call-0', 'custom-pc-call', 'سیستم رندرینگ سفارشی', 'MSI', 'لپ‌تاپ', 0, 'call', 1, now, now)
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO products (
+        id, slug, name, brand, category, price_toman, stock_status, is_visible, updated_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind('prod-hidden', 'secret-hidden-gpu', 'کالای مخفی', 'ASUS', 'مانیتور', 10000000, 'in_stock', 0, now, now)
+    .run();
+
+  await db
+    .prepare('INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)')
+    .bind(
+      'store_contact',
+      JSON.stringify({
+        phone: '021-88990011',
+        workingHours: '۹ تا ۱۸',
+        address: 'تهران، ولیعصر',
+        telegramUrl: 'https://t.me/exotech_test',
+        whatsappUrl: 'https://wa.me/989120000000',
+        consultationNote: 'مشاوره',
+      }),
+      now
+    )
+    .run();
+
+  const env = {
+    PUBLIC_SITE_URL: 'https://exotech.ir',
+    MEDIA_BASE_URL: 'https://cdn.exotech.ir',
+  };
+  const getTemplateHtml = async () => TEST_HTML_TEMPLATE;
+
+  // 1. Visible product SSR + JSON-LD + XSS protection
+  const prodRes = await handleSeoRequest({
+    request: new Request('https://exotech.ir/product/asus-rtx-4080'),
+    db,
+    env,
+    getTemplateHtml,
+  });
+  assert.ok(prodRes);
+  assert.equal(prodRes.status, 200);
+  const prodHtml = await prodRes.text();
+  assert.ok(prodHtml.includes('<link rel="canonical" href="https://exotech.ir/product/asus-rtx-4080" />'));
+  assert.ok(prodHtml.includes('<meta property="og:type" content="product" />'));
+  assert.ok(prodHtml.includes('<meta property="og:image" content="https://cdn.exotech.ir/api/products/image/img-1" />'));
+  assert.equal(prodHtml.includes('<script>alert(1)</script>'), false);
+  assert.ok(prodHtml.includes('\\u003c/script\\u003e'));
+  assert.ok(prodHtml.includes('"priceCurrency":"IRR"'));
+  assert.ok(prodHtml.includes('"price":650000000'));
+  assert.ok(prodHtml.includes('"availability":"https://schema.org/InStock"'));
+  assert.ok(prodHtml.includes('"@type":"BreadcrumbList"'));
+  assert.ok(prodHtml.includes('<h1 dir="auto">'));
+  assert.ok(prodHtml.includes('16GB GDDR6X'));
+
+  // 2. Call-for-price product with price_toman=0 omits price in Offer & uses PreOrder
+  const callRes = await handleSeoRequest({
+    request: new Request('https://exotech.ir/product/custom-pc-call'),
+    db,
+    env,
+    getTemplateHtml,
+  });
+  assert.ok(callRes);
+  assert.equal(callRes.status, 200);
+  const callHtml = await callRes.text();
+  assert.ok(callHtml.includes('"availability":"https://schema.org/PreOrder"'));
+  assert.equal(callHtml.includes('"priceCurrency"'), false);
+
+  // 3. Soft-404 fix: hidden, missing, or malformed slug returns HTTP 404 + noindex
+  for (const badPath of ['/product/secret-hidden-gpu', '/product/does-not-exist', '/product/%E0%A4%A']) {
+    const notFoundRes = await handleSeoRequest({
+      request: new Request(`https://exotech.ir${badPath}`),
+      db,
+      env,
+      getTemplateHtml,
+    });
+    assert.ok(notFoundRes);
+    assert.equal(notFoundRes.status, 404);
+    assert.equal(notFoundRes.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    const html404 = await notFoundRes.text();
+    assert.ok(html404.includes('محصول یافت نشد | اگزو تک'));
+    assert.ok(html404.includes('<meta name="robots" content="noindex, nofollow" />'));
+  }
+
+  // 4. Homepage canonicals + Organization/WebSite JSON-LD
+  const catHomeRes = await handleSeoRequest({
+    request: new Request('https://exotech.ir/?category=%D9%84%D9%BE%E2%80%8C%D8%AA%D8%A7%D9%BE'),
+    db,
+    env,
+    getTemplateHtml,
+  });
+  assert.ok(catHomeRes);
+  const catHomeHtml = await catHomeRes.text();
+  assert.ok(catHomeHtml.includes('<title>قیمت و خرید لپ‌تاپ | اگزو تک</title>'));
+  assert.ok(
+    catHomeHtml.includes(
+      '<link rel="canonical" href="https://exotech.ir/?category=%D9%84%D9%BE%E2%80%8C%D8%AA%D8%A7%D9%BE" />'
+    )
+  );
+  assert.ok(catHomeHtml.includes('"@type":"Organization"'));
+  assert.ok(catHomeHtml.includes('021-88990011'));
+  assert.ok(catHomeHtml.includes('https://t.me/exotech_test'));
+  assert.ok(catHomeHtml.includes('"@type":"SearchAction"'));
+
+  const searchHomeRes = await handleSeoRequest({
+    request: new Request('https://exotech.ir/?category=%D9%84%D9%BE%E2%80%8C%D8%AA%D8%A7%D9%BE&q=asus&sort=cheapest&page=2'),
+    db,
+    env,
+    getTemplateHtml,
+  });
+  assert.ok(searchHomeRes);
+  const searchHomeHtml = await searchHomeRes.text();
+  assert.ok(searchHomeHtml.includes('<link rel="canonical" href="https://exotech.ir/" />'));
+
+  // 5. Dynamic sitemap.xml includes visible products & categories, excludes hidden products
+  const sitemapRes = await handleSeoRequest({
+    request: new Request('https://exotech.ir/sitemap.xml'),
+    db,
+    env,
+    getTemplateHtml,
+  });
+  assert.ok(sitemapRes);
+  assert.equal(sitemapRes.status, 200);
+  assert.equal(sitemapRes.headers.get('Content-Type'), 'application/xml; charset=utf-8');
+  assert.equal(sitemapRes.headers.get('Cache-Control'), 'public, max-age=1800');
+  const sitemapXml = await sitemapRes.text();
+  assert.ok(sitemapXml.includes('<loc>https://exotech.ir/</loc>'));
+  assert.ok(sitemapXml.includes('<loc>https://exotech.ir/product/asus-rtx-4080</loc>'));
+  assert.ok(sitemapXml.includes('<loc>https://exotech.ir/product/custom-pc-call</loc>'));
+  assert.equal(sitemapXml.includes('secret-hidden-gpu'), false);
+
+  // 6. Cloudflare Worker routes /aدmin and static assets directly to ASSETS, and SEO routes via SEO engine
+  let assetsFetchUrls: string[] = [];
+  const mockWorkerEnv = {
+    DB: db,
+    PUBLIC_SITE_URL: 'https://exotech.ir',
+    ASSETS: {
+      fetch: async (req: Request) => {
+        assetsFetchUrls.push(new URL(req.url).pathname);
+        return new Response(TEST_HTML_TEMPLATE, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+
+  const adminRouteRes = await workerHandler.fetch(
+    new Request('https://exotech.ir/a%D8%AFmin'),
+    mockWorkerEnv
+  );
+  assert.equal(adminRouteRes.status, 200);
+  assert.equal(assetsFetchUrls[0], '/a%D8%AFmin');
+
+  assetsFetchUrls = [];
+  const workerProductRes = await workerHandler.fetch(
+    new Request('https://exotech.ir/product/asus-rtx-4080'),
+    mockWorkerEnv
+  );
+  assert.equal(workerProductRes.status, 200);
+  assert.deepEqual(assetsFetchUrls, ['/index.html']);
+  const workerProductHtml = await workerProductRes.text();
+  assert.ok(workerProductHtml.includes('<meta property="og:type" content="product" />'));
 });
 
 

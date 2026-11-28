@@ -18,6 +18,7 @@ export function ProductImage({
   blendMode = 'auto',
 }: ProductImageProps) {
   const resolved = getProductImageUrl(src);
+  const safeAlt = alt?.trim() || 'تصویر محصول اگزو تک';
   const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
@@ -29,11 +30,11 @@ export function ProductImage({
       <div
         className={`flex flex-col items-center justify-center gap-2 bg-[var(--exo-surface-2)] text-[var(--exo-text-muted)] p-4 rounded-lg ${className}`}
         role="img"
-        aria-label={alt}
+        aria-label={safeAlt}
       >
         <Cpu className="w-9 h-9 text-[var(--exo-accent)] opacity-70" aria-hidden="true" />
         <span className="text-xs text-[var(--exo-text-muted)] text-center line-clamp-2 max-w-[180px]">
-          {alt}
+          {safeAlt}
         </span>
       </div>
     );
@@ -44,7 +45,7 @@ export function ProductImage({
   return (
     <img
       src={resolved}
-      alt={alt}
+      alt={safeAlt}
       referrerPolicy="no-referrer"
       loading={eager ? 'eager' : 'lazy'}
       onError={(e) => {
